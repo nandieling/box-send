@@ -45,6 +45,11 @@ public final class StateStore {
         var assistScanDigest: String?
         /// 上次扫描时的种子条数（报「上次 N 条 → 这次 M 条」用）
         var assistScanCount: Int?
+        /// 待补推送：目标站 -> dedupKey -> 这条还没推进下载器的原因与时间。
+        /// 「站点回『已存在』但站内链接没找回」和「推送试了几次都失败」都记在这里：
+        /// 不记就会被看成已经在做种——界面一片绿，下载器里其实没有这条，
+        /// 重跑本条链接时也认不清哪一站还欠着。
+        var pushPending: [String: [String: PushPendingRec]] = [:]
 
         init() {}
 
@@ -67,6 +72,21 @@ public final class StateStore {
             assistScanTime = try c.decodeIfPresent(Double.self, forKey: .assistScanTime)
             assistScanDigest = try c.decodeIfPresent(String.self, forKey: .assistScanDigest)
             assistScanCount = try c.decodeIfPresent(Int.self, forKey: .assistScanCount)
+            pushPending = try c.decodeIfPresent([String: [String: PushPendingRec]].self,
+                                                forKey: .pushPending) ?? [:]
+        }
+    }
+
+    /// 一条待补推送记录：这个目标站的种子还欠着下载器
+    public struct PushPendingRec: Codable, Equatable {
+        public var time: Double
+        /// 为什么还没推进下载器（站内链接没找回 / 最后一次推送失败的原因）
+        public var why: String
+        /// 已找回的站内种子详情页（没找回时为空，补推送时直接用它）
+        public var url: String
+
+        public init(time: Double, why: String, url: String = "") {
+            self.time = time; self.why = why; self.url = url
         }
     }
 
@@ -195,6 +215,36 @@ public final class StateStore {
     public func markTargetURL(site: String, key: String, url: String) {
         lock.lock(); defer { lock.unlock() }
         snapshot.targetURLs[site, default: [:]][key] = url
+        saveLocked()
+    }
+    // MARK: 转种：待补推送
+
+    /// 这条目标站种子还欠着下载器（原因见 why）；重跑本条链接时会自动再试
+    public func pushPendingRec(site: String, key: String) -> PushPendingRec? {
+        lock.lock(); defer { lock.unlock() }
+        return snapshot.pushPending[site]?[key]
+    }
+    public func pushPendingRecs(site: String) -> [String: PushPendingRec] {
+        lock.lock(); defer { lock.unlock() }
+        return snapshot.pushPending[site] ?? [:]
+    }
+    /// 全部站点加起来还欠多少条没推进下载器（界面计数用）
+    public func pushPendingCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return snapshot.pushPending.values.reduce(0) { $0 + $1.count }
+    }
+    public func markPushPending(site: String, key: String, why: String, url: String = "") {
+        lock.lock(); defer { lock.unlock() }
+        snapshot.pushPending[site, default: [:]][key] =
+            PushPendingRec(time: Date().timeIntervalSince1970, why: why, url: url)
+        saveLocked()
+    }
+    /// 推成功了就把这条从待补推送里划掉
+    public func clearPushPending(site: String, key: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard snapshot.pushPending[site]?[key] != nil else { return }
+        snapshot.pushPending[site]?.removeValue(forKey: key)
+        if snapshot.pushPending[site]?.isEmpty == true { snapshot.pushPending.removeValue(forKey: site) }
         saveLocked()
     }
     public func isZipImported(name: String) -> Bool {

@@ -29,6 +29,9 @@ public protocol SiteAdapter: AnyObject {
     func previewUploadFields(_ info: ReleaseInfo) throws -> [(String, String)]
     /// 注入 TMDB 反查回调（NexusPHP 家族支持：源站没给 TMDB 链接时按豆瓣/IMDb 反查）
     func setTMDBLookup(_ lookup: ((ReleaseInfo) -> String?)?)
+    /// 注入本次上传种子的 info hash（站点已回答「该种子已存在」、只需找回站内链接时调用）。
+    /// 站点判「已存在」用的就是 info hash：找回链接也按 hash 认，比标题写法可靠。
+    func setDuplicateHashHint(_ hash: String?)
 }
 
 
@@ -43,6 +46,8 @@ extension SiteAdapter {
     func searchExists(_ info: ReleaseInfo, relaxed: Bool) throws -> String? { try searchExists(info) }
     /// 框架暂无反查需求（源站直接给出 TMDB 链接的站够用）
     func setTMDBLookup(_ lookup: ((ReleaseInfo) -> String?)?) {}
+    /// 框架没用到 hash 复核：按名找回链接即可
+    func setDuplicateHashHint(_ hash: String?) {}
 
 }
 

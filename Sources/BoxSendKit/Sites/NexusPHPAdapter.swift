@@ -23,6 +23,12 @@ class NexusPHPAdapter: SiteAdapter {
 
     func setTMDBLookup(_ lookup: ((ReleaseInfo) -> String?)?) { tmdbLookup = lookup }
 
+    /// 本次上传种子的 info hash（流水线只在「站点已回答已存在、只需找回站内链接」时注入）。
+    /// 站点判「该种子已存在」用的就是这个 hash，找回站内那条也以它为准。
+    var duplicateHashHint: String?
+
+    func setDuplicateHashHint(_ hash: String?) { duplicateHashHint = hash }
+
     var uploadPath: String { override?.uploadPath ?? "upload.php" }
     var uploadAction: String {
         let a = override?.uploadActionPath ?? uploadPath
@@ -599,13 +605,32 @@ class NexusPHPAdapter: SiteAdapter {
         if !relaxed { pairs = Array(pairs.prefix(3)) }
         duplicateHitTitle = nil
         var seen = Set<String>()
+        // 找回链接时顺带攒下结果页里出现过的种子 id：按名一条都对不上时，
+        // 再用它们逐个比 info hash（只在站点已回答「已存在」且注入了 hash 时才做）
+        var hashCandidates: [(id: String, title: String)] = []
+        func offerCandidate(_ id: String, _ title: String) {
+            guard hashCandidates.count < 6, !hashCandidates.contains(where: { $0.id == id }) else { return }
+            hashCandidates.append((id, title))
+        }
         for (name, target) in pairs where !seen.contains(Self.normalizeSearchName(name)) {
             seen.insert(Self.normalizeSearchName(name))
             var q = tmpl
             q = q.replacingOccurrences(of: "{imdb}", with: info.imdb ?? "")
             q = q.replacingOccurrences(of: "{name}", with: name.urlEncoded)
+            // 站点判重的那条可能已被回收/下架（hash 还留在库里，默认结果页看不到）：
+            // 找回链接时补上 incldead 一起查，不认这个参数的站会直接忽略
+            if relaxed, q.contains("torrents.php"), !q.contains("incldead") {
+                q += "&incldead=1"
+            }
             let url = (q.hasPrefix("http") ? q : site.url + q)
             let html = try client.fetchHTML(url, referer: site.url)
+            if relaxed, duplicateHashHint != nil {
+                for a in Self.detailAnchors(html, hrefPattern: detailHrefPattern) {
+                    let abs = HTMLUtil.resolveURL(HTMLUtil.decodeEntities(a.href), against: URL(string: url)!)
+                    if let cid = Self.torrentIDFromDetail(abs) { offerCandidate(cid, a.text) }
+                }
+                for cid in Self.resultTorrentIDs(html, limit: 6) { offerCandidate(cid, "") }
+            }
             // 搜索页存档（排查查重未命中）
             if let data = html.data(using: .utf8), let dir = debugDir {
                 let root = (dir as NSString).appendingPathComponent("debug")
@@ -659,7 +684,27 @@ class NexusPHPAdapter: SiteAdapter {
                 }
             }
         }
+        // 站点已经回答「该种子已存在」，而按名一条都对不上：站内那条的标题常与发布名写法不同
+        // （实测 hdhome 把同一份文件写成 LPCM 2.0，按名核对被判成另一版本而丢掉链接），
+        // 也可能被改名/下架。这时改按 info hash 认——站点判重用的就是它：把结果页里出现过的
+        // 种子逐个下一个 .torrent 比 hash，比上了就是这条。比不上仍返回 nil，不会乱推。
+        if relaxed, let hint = duplicateHashHint?.lowercased(), !hint.isEmpty {
+            for cand in hashCandidates {
+                guard let mine = detailURL(forID: cand.id) else { continue }
+                guard torrentHashMatches(mine, id: cand.id, hint: hint) else { continue }
+                duplicateHitTitle = cand.title.isEmpty ? nil : cand.title
+                return mine
+            }
+        }
         return nil
+    }
+
+    /// 站内这条种子的 .torrent 是不是本次上传的那一份：比 info hash（站点判「已存在」的依据）。
+    /// 下载不到、返回的不是种子文件都算比不上，交给原有按名判定兜着。
+    private func torrentHashMatches(_ detailURL: String, id: String, hint: String) -> Bool {
+        guard let resp = try? client.get(site.url + "download.php?id=" + id, referer: detailURL),
+              resp.status == 200, resp.data.count > 20 else { return false }
+        return Bencode.infoHash(resp.data)?.lowercased() == hint
     }
 
     /// 搜索结果页里按名称匹配已存在种子：先按归一化互含，relaxed 时再按词元包含放宽。
@@ -685,7 +730,9 @@ class NexusPHPAdapter: SiteAdapter {
         }
         func firstHit(_ tolerant: Bool) -> (href: String, text: String)? {
             anchors.first { a in
-                releaseNames.contains { searchNamesMatch(a.text, $0, tokenTolerant: tolerant) }
+                // 结果行里混着的外站链接（简介摘录、广告位）不算站内那条
+                sameSite(resolved(a).href, siteURL: base.absoluteString) &&
+                    releaseNames.contains { searchNamesMatch(a.text, $0, tokenTolerant: tolerant) }
             }
         }
         if let hit = firstHit(false) { return resolved(hit) }
@@ -2628,6 +2675,21 @@ class NexusPHPAdapter: SiteAdapter {
         return HTMLUtil.resolveURL("details.php?id=" + id, against: URL(string: site.url)!)
     }
 
+    /// 这个链接是不是本站的：找回「已存在」那条种子时只认本站链接。
+    /// 站方的失败页会把简介原样回显一遍，而简介里常写着源站/其它站的种子详情页
+    /// （实测高清极光把简介里的 U2 种子页当成站内那条已有的，推送时拿本站适配器去解析
+    /// u2.dmhy.org，报「无法解析 HAIDAN 标题」，那条种子就永远推不进下载器）。
+    /// 相对链接（details.php?id=1）本来就是本站的，直接放行。
+    static func sameSite(_ href: String, siteURL: String) -> Bool {
+        guard let u = URL(string: href), let h = u.host, u.scheme?.isEmpty == false else { return true }
+        guard let base = URL(string: siteURL), let bh = base.host else { return true }
+        func norm(_ s: String) -> String {
+            let l = s.lowercased()
+            return l.hasPrefix("www.") ? String(l.dropFirst(4)) : l
+        }
+        return norm(h) == norm(bh)
+    }
+
     /// 「已存在」提示页 -> 成功结果（尽力带上已有种子的详情链接，供后续推送下载器）。
     /// detailPattern = 本站详情链接正则（TTG 是 /t/<id>/，默认 details.php?id=）。
     static func duplicateOutcome(body: String, uploadURL: String,
@@ -2641,8 +2703,11 @@ class NexusPHPAdapter: SiteAdapter {
         var existingTitle: String?
         func take(_ a: (href: String, text: String)?) {
             guard existingURL == nil, let a else { return }
+            let resolved = HTMLUtil.resolveURL(HTMLUtil.decodeEntities(a.href),
+                                               against: URL(string: uploadURL)!)
+            guard Self.sameSite(resolved, siteURL: uploadURL) else { return }
             existingTitle = a.text.isEmpty ? nil : a.text
-            existingURL = HTMLUtil.resolveURL(HTMLUtil.decodeEntities(a.href), against: URL(string: uploadURL)!)
+            existingURL = resolved
         }
         // 1) 站点写在「已存在」提示块里的那条种子（猫站是 <table class="torrent-exists-tbl">，
         //    一行 Torrent Name 直接给出站内那条的链接）：这就是站点认定的那条重复种子
@@ -2660,12 +2725,15 @@ class NexusPHPAdapter: SiteAdapter {
         take(Self.bestDetailAnchor(in: Self.existingNoticeWindow(page) ?? page,
                                    link: link, releaseName: releaseName))
         if existingURL == nil, let m = HTMLUtil.group(page, "href=[\"']([^\"']*?" + link + "[^\"']*)[\"']"),
-           !m.contains("userdetails") {
+           !m.contains("userdetails"),
+           Self.sameSite(HTMLUtil.resolveURL(HTMLUtil.decodeEntities(m),
+                                             against: URL(string: uploadURL)!),
+                         siteURL: uploadURL) {
             existingURL = HTMLUtil.resolveURL(HTMLUtil.decodeEntities(m), against: URL(string: uploadURL)!)
         }
         if existingURL == nil,
            let m = HTMLUtil.group(page, "(https?://[^\\s<>\"]+?" + link + "[^\\s<>\"]*)", group: 1),
-           !m.contains("userdetails") {
+           !m.contains("userdetails"), Self.sameSite(m, siteURL: uploadURL) {
             existingURL = m
         }
         if existingURL == nil,

@@ -33,6 +33,20 @@ public final class ReseedPipeline {
         return HTMLUtil.resolveURL(url, against: u)
     }
 
+    /// 存过的站内链接还是不是这个站的：早期版本会把「已存在」响应页里回显的**外站**链接
+    /// （简介里写的源站/其它站种子页）当成站内那条存下来，之后每次重跑都拿本站适配器
+    /// 去解析那个外站页面，推送永远失败（实测高清极光存过 u2.dmhy.org 的种子页）。
+    /// 认不出的一律放行，别把对的链接误丢掉。
+    static func linkBelongsToSite(_ url: String, siteURL: String?) -> Bool {
+        guard let u = URL(string: url), let h = u.host, u.scheme?.isEmpty == false,
+              let base = siteURL, let bh = URL(string: base)?.host else { return true }
+        func norm(_ s: String) -> String {
+            let l = s.lowercased()
+            return l.hasPrefix("www.") ? String(l.dropFirst(4)) : l
+        }
+        return norm(h) == norm(bh)
+    }
+
     /// 源站种子推下载器（按源站限速）。失败只记事件不抛出：转种与推下载器互不依赖，
     /// 下载器连不上时也应该把种先发到目标站。
     /// 这一行讲的是「源站种子」，文案统一用获取（源站种子获取中… / 源站种子已获取），
@@ -83,13 +97,15 @@ public final class ReseedPipeline {
     /// 各站 .torrent 的 tracker 不同、info hash 通常也不同，在 qB 中是独立种子；
     /// 按目标站限速（分组/站点 upLimit），避免某一站上传过快被封。
     private func pushTargetSite(siteID: String, detailURL: String, seedPreexisting: Bool,
-                                debugDir: String, opts: Options, report: inout Report) {
+                                stateKey: String, debugDir: String, opts: Options, report: inout Report) {
         let pushKey = "\(siteID)#\(detailURL)"
         opts.onSitePush?(SiteStatus(siteID: siteID, text: "推送中…", phase: .working, url: detailURL))
         // 本次没新发种的站提示「推送已有种子」，让用户分清推的是刚发的还是站内现成的
         let pushedText = seedPreexisting ? "推送已有种子" : "已推送"
         if state.isPushed(key: pushKey) {
             report.pushes.append((siteID, true, "已推送过，跳过"))
+            // 此前失败时可能留下过待补推送记录：已经推进过了就划掉
+            state.clearPushPending(site: siteID, key: stateKey)
             opts.onSitePush?(SiteStatus(siteID: siteID, text: pushedText, phase: .done,
                                         detail: "此前已推送过", url: detailURL))
             return
@@ -101,7 +117,7 @@ public final class ReseedPipeline {
         // 刚发完就推送时，站方页面可能还没把下载入口放出来（实测 hdtime：发种成功 2 秒后去取，
         // 详情页还没有 download.php，隔一会儿再取就有了）；站点自己的提示（审核中、
         // 下载过于频繁）也是这类暂时情况。这类失败等一段再试，别整批报「推送失败」
-        let delays = seedPreexisting ? [] : pushRetryWaits
+        let delays = seedPreexisting ? preexistingPushRetryWaits : pushRetryWaits
         var attempt = 0
         while true {
             do {
@@ -117,6 +133,7 @@ public final class ReseedPipeline {
                     upLimit: limit
                 )
                 state.markPushed(key: pushKey, id: result.id)
+                state.clearPushPending(site: siteID, key: stateKey)
                 var msg = "upLimit=\(limit == 0 ? "unlimited" : "\(limit) B/s")"
                 if !result.note.isEmpty { msg += " [\(result.note)]" }
                 report.pushes.append((siteID, true, msg))
@@ -140,6 +157,13 @@ public final class ReseedPipeline {
                     ? "\(text)——站内可能仍在审核，稍后重跑本条即可补推送" : text
                 report.pushes.append((siteID, false, shown))
                 state.note("push[\(siteID)] FAIL \(detailURL): \(text)")
+                // 没推进下载器要留痕并说出来：这一站在界面上常被看成「已存在 / 已转种」，
+                // 不记不报就成了「软件说转好了，下载器里却没有」
+                state.markPushPending(site: siteID, key: stateKey, why: text, url: detailURL)
+                let w = "推送没成功：\(text)" + (Self.transientPushIssue(text)
+                    ? "（站内可能仍在审核，重跑本条会自动再推）" : "（重跑本条可重试）")
+                report.warnings.append((siteID, w))
+                opts.onSiteWarning?(siteID, w)
                 opts.onSitePush?(SiteStatus(siteID: siteID, text: "推送失败", phase: .failed,
                                               detail: shown, url: detailURL))
                 return
@@ -149,6 +173,11 @@ public final class ReseedPipeline {
 
     /// 重试间隔：只在「本次刚发种、站内暂时取不到 .torrent」时用（合计多等 75 秒封顶）
     var pushRetryWaits: [TimeInterval] = [15, 60]
+
+    /// 站内已有种子（本次没新发种）的推送重试间隔。这类推送以前一次不成就算了，
+    /// 而站方「下载过于频繁」「种子还在审核」都是几十秒就过去的暂时情况：
+    /// 一放弃就等于这条永远没进下载器（要等用户手动重跑），所以这里保留一次短重试。
+    var preexistingPushRetryWaits: [TimeInterval] = [20]
 
     /// 值不值得再试一次：站方还没把下载入口放出来、种子还在审核、下载太频繁这类暂时情况
     static func transientPushIssue(_ text: String) -> Bool {
@@ -405,8 +434,15 @@ public final class ReseedPipeline {
                         let wasExisting = state.isExisting(site: tid, key: release.dedupKey)
                         var found = state.targetURL(site: tid, key: release.dedupKey)
                             .map { absoluteTargetURL(tid, $0) }
+                        if let stored = found, !Self.linkBelongsToSite(stored, siteURL: ts.url) {
+                            let stale = state.targetURL(site: tid, key: release.dedupKey) ?? stored
+                            state.note("reseed \(tid): 存过的种子链接 \(stale) 不是本站的，丢掉重找")
+                            found = nil
+                        }
                         if found == nil {
                             // 那次没找回站内链接（或压根没发成）：按名回站内查，先严格再放宽
+                            // 站点判「已存在」按 info hash，找回链接也按 hash 认一次（见 setDuplicateHashHint）
+                            tAdapter.setDuplicateHashHint(Bencode.infoHash(torrentData))
                             found = ((try? bounded(min(60, opts.siteTimeout / 3), "站内查重") {
                                         try tAdapter.searchExists(release)
                                       }) ?? nil)
@@ -444,21 +480,35 @@ public final class ReseedPipeline {
                                                             .filter { !$0.isEmpty }.joined(separator: "\n"),
                                                          url: u))
                             pushTargetSite(siteID: tid, detailURL: u, seedPreexisting: true,
-                                           debugDir: debugDir, opts: opts, report: &report)
+                                           stateKey: release.dedupKey, debugDir: debugDir,
+                                           opts: opts, report: &report)
                         } else if let u = found {
                             report.outcomes.append((tid, true, "转种成功（此前已转种）"))
                             opts.onSiteEvent?(SiteStatus(siteID: tid, text: "转种成功", phase: .done,
                                                          detail: "此前已转种过，本次跳过上传\n\(u)", url: u))
                             pushTargetSite(siteID: tid, detailURL: u, seedPreexisting: false,
-                                           debugDir: debugDir, opts: opts, report: &report)
+                                           stateKey: release.dedupKey, debugDir: debugDir,
+                                           opts: opts, report: &report)
                         } else if duplicate {
+                            // 两次都没找回链接：别只写一行结果就过去，那是「软件说转好了、
+                            // 下载器里没有」的主要来源。记进待补推送，重跑本条会自动再找
+                            let w = "站内已有该种子，但两次都没定位到它的详情页：本次未推送下载器"
+                                + "（重跑本条会自动再找，也可到站内手动推送）"
+                            state.markPushPending(site: tid, key: release.dedupKey, why: w)
+                            report.warnings.append((tid, w))
+                            opts.onSiteWarning?(tid, w)
                             report.outcomes.append((tid, true, "站内已有该种子（没能定位站内链接，未推送）"))
                             opts.onSiteEvent?(SiteStatus(siteID: tid, text: "站内已有该种子", phase: .exists,
                                                          detail: "站内已有这条种子，但两次都没定位到它的详情页，本次未推送"))
                         } else {
+                            let w = "此前记过转种成功，但站内链接一直没找回来：本次没能推送下载器"
+                                + "（重跑本条会自动再找）"
+                            state.markPushPending(site: tid, key: release.dedupKey, why: w)
+                            report.warnings.append((tid, w))
+                            opts.onSiteWarning?(tid, w)
                             report.outcomes.append((tid, true, "转种成功（此前已转种）"))
                             opts.onSiteEvent?(SiteStatus(siteID: tid, text: "转种成功", phase: .done,
-                                                         detail: "此前已转种过，本次跳过上传"))
+                                                         detail: "此前已转种过，本次跳过上传\n\(w)"))
                         }
                         continue
                     }
@@ -496,7 +546,8 @@ public final class ReseedPipeline {
                                                             .filter { !$0.isEmpty }.joined(separator: "\n"),
                                                          url: uAbs))
                             pushTargetSite(siteID: tid, detailURL: uAbs, seedPreexisting: true,
-                                           debugDir: debugDir, opts: opts, report: &report)
+                                           stateKey: release.dedupKey, debugDir: debugDir,
+                                           opts: opts, report: &report)
                             continue
                         }
                         let outcome = try bounded(opts.siteTimeout, "单站转种") {
@@ -508,6 +559,9 @@ public final class ReseedPipeline {
                                 // 站点提示该种子已存在（同 hash / 同名种子已由别人发布）：不算本次转种成功
                                 var existing = outcome.detailURL
                                 if existing == nil {
+                                    // 站点判「已存在」按 info hash：找回链接时也让它按 hash 认一次，
+                                    // 站内那条的标题常与发布名写法不同（按名核对会判成另一版本）
+                                    tAdapter.setDuplicateHashHint(Bencode.infoHash(torrentData))
                                     existing = try? tAdapter.searchExists(release, relaxed: true)
                                 }
                                 if let u = existing {
@@ -520,13 +574,21 @@ public final class ReseedPipeline {
                                                                  detail: existingDetail(outcome.message, adapter: tAdapter, url: uAbs),
                                                                  url: uAbs))
                                     pushTargetSite(siteID: tid, detailURL: uAbs, seedPreexisting: true,
-                                                   debugDir: debugDir, opts: opts, report: &report)
+                                                   stateKey: release.dedupKey, debugDir: debugDir,
+                                                   opts: opts, report: &report)
                                 } else {
+                                    // 站内确认有这条（同 hash），但按名和按 hash 都没找回详情页：
+                                    // 不能就这么过去——那会被看成已经在做种。记进待补推送并明确提醒。
                                     state.markExisting(site: tid, key: release.dedupKey)
+                                    let w = "站内已有该种子（站点按种子 hash 判的），但没定位到它的详情页：本次未推送下载器"
+                                        + "（那条可能还在审核或已下架；重跑本条会自动再找，也可到站内手动推送）"
+                                    state.markPushPending(site: tid, key: release.dedupKey, why: w)
                                     state.note("reseed EXIST \(tid): 已存在（跳过上传），未找到已有种子链接，跳过目标站推送")
                                     report.outcomes.append((tid, true, "种子已存在，跳过（站内没检索到该种子链接）"))
+                                    report.warnings.append((tid, w))
+                                    opts.onSiteWarning?(tid, w)
                                     opts.onSiteEvent?(SiteStatus(siteID: tid, text: "种子已存在，跳过", phase: .exists,
-                                                                 detail: "\(outcome.message)\n站内没检索到该种子链接，本次未推送"))
+                                                                 detail: "\(outcome.message)\n\(w)"))
                                 }
                             } else {
                                 state.note("reseed OK \(tid) <- \(release.summary)")
@@ -548,10 +610,12 @@ public final class ReseedPipeline {
                                     let uAbs = absoluteTargetURL(tid, u)
                                     state.markTargetURL(site: tid, key: release.dedupKey, url: uAbs)
                                     pushTargetSite(siteID: tid, detailURL: uAbs, seedPreexisting: false,
-                                                   debugDir: debugDir, opts: opts, report: &report)
+                                                   stateKey: release.dedupKey, debugDir: debugDir,
+                                                   opts: opts, report: &report)
                                 } else {
                                     // 站点回「发布成功」却没给新种子链接（实测海胆）：回站内检索一次把链接
                                     // 找回来照常推送；实在找不到要明确提醒，静默跳过会被看成已经在做种
+                                    tAdapter.setDuplicateHashHint(Bencode.infoHash(torrentData))
                                     let recovered: String? = canPrecheck
                                         ? (try? bounded(min(60, opts.siteTimeout / 3), "站内回查") {
                                             try tAdapter.searchExists(release, relaxed: true)
@@ -566,10 +630,12 @@ public final class ReseedPipeline {
                                                                      detail: "站点没回新种子链接，站内回查补到：\(uAbs)",
                                                                      url: uAbs))
                                         pushTargetSite(siteID: tid, detailURL: uAbs, seedPreexisting: false,
-                                                       debugDir: debugDir, opts: opts, report: &report)
+                                                       stateKey: release.dedupKey, debugDir: debugDir,
+                                                       opts: opts, report: &report)
                                     } else {
                                         let w = "发布成功，但站点没回新种子链接、站内回查也没找到：本次未推送下载器，请到站内手动推送"
                                         state.note("reseed \(tid): \(w)")
+                                        state.markPushPending(site: tid, key: release.dedupKey, why: w)
                                         report.warnings.append((tid, w))
                                         opts.onSiteWarning?(tid, w)
                                     }
@@ -597,8 +663,15 @@ public final class ReseedPipeline {
             // skipReseed：把此前记录过的目标站种子逐站推一遍
             for tid in targets {
                 if let tu = state.targetURL(site: tid, key: release.dedupKey) {
+                    // 存过的外站链接（早期版本从「已存在」页里抓错过）别再去推一遍
+                    guard Self.linkBelongsToSite(absoluteTargetURL(tid, tu),
+                                                 siteURL: config.site(tid)?.url) else {
+                        state.note("push[\(tid)]: 存过的种子链接 \(tu) 不是本站的，跳过")
+                        continue
+                    }
                     pushTargetSite(siteID: tid, detailURL: absoluteTargetURL(tid, tu),
-                                   seedPreexisting: true, debugDir: debugDir, opts: opts, report: &report)
+                                   seedPreexisting: true, stateKey: release.dedupKey,
+                                   debugDir: debugDir, opts: opts, report: &report)
                 }
             }
         }
