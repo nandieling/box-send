@@ -248,6 +248,50 @@ final class TMDBAutoFreeTests: XCTestCase {
         XCTAssertEqual(NexusPHPAdapter.freeOnceResult(body: "<html></html>", status: 500),
                        "自动免费失败：HTTP 500")
     }
+
+    func testPterUploadRunsFreeOnceWhenFreshPostOwnershipDiffers() throws {
+        let site = SiteRegistry.effectiveSite(SiteRegistry.prioritySites.first { $0.id == "pter" }!)
+        let client = HTTPClient(cookies: CookieStore(), userAgent: "BoxSendTest")
+        let detailURL = "https://pterclub.net/details.php?id=895830"
+        let now = Date()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let detail = try fixture("pter-detail.html").replacingOccurrences(
+            of: "2026-10-08 19:31:50", with: f.string(from: now))
+            .replacingOccurrences(of: "<i>匿名</i>发布于", with: "<a href=\"userdetails.php?id=999\">other</a>发布于")
+        let uploadPage = try fixture("pter-upload.html")
+        let freeResponse = try fixture("pter-freed-response.html")
+        var requests: [String] = []
+        client.performOverride = { request in
+            requests.append("\(request.httpMethod ?? "") \(request.url?.absoluteString ?? "")")
+            if request.httpMethod == "GET", request.url?.path == "/upload.php" {
+                return .init(status: 200, data: uploadPage.data(using: .utf8)!,
+                              headers: [:], finalURL: "https://pterclub.net/upload.php")
+            }
+            if request.httpMethod == "POST" {
+                return .init(status: 302, data: Data(), headers: [:], finalURL: detailURL)
+            }
+            if request.url?.query?.contains("art=freeoneday") == true {
+                return .init(status: 200, data: freeResponse.data(using: .utf8)!,
+                              headers: [:], finalURL: request.url!.absoluteString)
+            }
+            return .init(status: 200, data: detail.data(using: .utf8)!,
+                          headers: [:], finalURL: detailURL)
+        }
+        var enabled = site
+        var override = enabled.overrides!
+        override.autoFreeAfterUpload = true
+        enabled.overrides = override
+        let adapter = NexusPHPAdapter(site: enabled, client: client)
+        let outcome = try adapter.upload(ReleaseInfo(siteID: "luckpt",
+                                                      detailURL: "https://pt.luckpt.de/details.php?id=1",
+                                                      name: "Chu Li 2026 S01 E01-E06 2160p WEB-DL H265 AAC-PTerWEB"),
+                                         torrentData: Data("dummy".utf8), filename: "example.torrent")
+        XCTAssertTrue(outcome.success)
+        XCTAssertTrue(outcome.message.contains("已自动免费一天"), outcome.message)
+        XCTAssertTrue(requests.contains { $0.contains("art=freeoneday") }, requests.joined(separator: "\n"))
+    }
     // MARK: - 4. 网关地址写法
 
     func testGatewayURLWithoutVersionGetsASecondTry() {

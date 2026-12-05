@@ -2303,6 +2303,7 @@ class NexusPHPAdapter: SiteAdapter {
         // 连投最多 3 次、每次间隔 2 秒（重投命中「已存在」也算成功，不会重复发种）。
         let maxAttempts = 3
         for attempt in 1...maxAttempts {
+        let uploadStartedAt = Date()
         let resp = try client.postMultipart(
             action,
             fields: fields,
@@ -2326,26 +2327,30 @@ class NexusPHPAdapter: SiteAdapter {
         if let m = HTMLUtil.firstMatch(finalURL, Self.defaultDetailHrefPattern + "|" + detailHrefPattern),
            !m.isEmpty {
             let u = URL(string: uploadURL)!
-            return newSeedOutcome(detailURL: HTMLUtil.resolveURL(m, against: u), torrentData: torrentData, info: info)
+            return newSeedOutcome(detailURL: HTMLUtil.resolveURL(m, against: u), torrentData: torrentData,
+                                  info: info, uploadedAt: uploadStartedAt)
         }
         // 站点自定义成功跳转（城市：/t-<id>），按 overrides.successIDPattern 取 id 组详情链接
         if let pat = override?.successIDPattern,
            let id = HTMLUtil.group(resp.finalURL, pat, group: 1) {
-            return newSeedOutcome(detailURL: site.url + "details.php?id=" + id, torrentData: torrentData, info: info)
+            return newSeedOutcome(detailURL: site.url + "details.php?id=" + id, torrentData: torrentData,
+                                  info: info, uploadedAt: uploadStartedAt)
         }
         if resp.status == 200, body.contains("new torrent") || body.contains("发布成功") || body.contains("Torrent added") {
             // 站点只说「发布成功」、没跳详情页（实测海胆）：响应页里若只有唯一一条详情链接，
             // 就是刚发的那条种子，拿它去推下载器；否则交给流水线回站内检索
             if let sole = Self.soleDetailURL(body: body, base: URL(string: uploadURL)!,
                                              hrefPattern: detailHrefPattern) {
-                return newSeedOutcome(detailURL: sole, torrentData: torrentData, info: info)
+                return newSeedOutcome(detailURL: sole, torrentData: torrentData, info: info,
+                                      uploadedAt: uploadStartedAt)
             }
             // 海胆这类站的详情页里没有指向自己的 details 链接，种子 id 只写在
             // download.php?id=N / edit.php?id=N 上：不认它就找不回新种子，推送只能作罢
             if let id = Self.pageTorrentID(body), let mine = detailURL(forID: id),
                pageReportsThisRelease(mine, info) {
                 // 这条得真是本次这个发布才认（海胆的发布成功页会带同页别的种子的链接）
-                return newSeedOutcome(detailURL: mine, torrentData: torrentData, info: info)
+                return newSeedOutcome(detailURL: mine, torrentData: torrentData, info: info,
+                                      uploadedAt: uploadStartedAt)
             }
             var msg = "发布成功"
             if let p = dumpDebugHTML(body) { msg += "（响应页已存 \(p)）" }
@@ -2401,7 +2406,8 @@ class NexusPHPAdapter: SiteAdapter {
     /// 站点跳到详情页不等于发了新种：站内已有同名种子时它也可能跳回那条详情页
     /// （实测优堡/麒麟/蟹黄堡对同名不同 hash 的旧就这么回）。回查详情页的 Info Hash，
     /// 与本次上传的种子对不上就按「已存在」报，链接仍给这条已有种子，供推送下载器。
-    private func newSeedOutcome(detailURL: String, torrentData: Data, info: ReleaseInfo) -> UploadOutcome {
+    private func newSeedOutcome(detailURL: String, torrentData: Data, info: ReleaseInfo,
+                                uploadedAt: Date? = nil) -> UploadOutcome {
         guard let raw = try? client.fetchHTML(detailURL, referer: site.url) else {
             return UploadOutcome(success: true, message: "发布成功", detailURL: detailURL)
         }
@@ -2412,7 +2418,8 @@ class NexusPHPAdapter: SiteAdapter {
         // 实测高清视界重算出的 hash 就和上传的文件不同），只比 hash 会把刚发出去的新种判成「已存在」。
         // 改用发布者与发布时间判归属；两项都判不了时按发布成功报。
         switch Self.pageOwnership(page, torrentID: Self.torrentIDFromDetail(detailURL),
-                                  ourHash: Bencode.infoHash(torrentData), now: Date()) {
+                                  ourHash: Bencode.infoHash(torrentData), now: Date(),
+                                  uploadedAt: uploadedAt) {
         case .theirs:
             // 站点把我们带到的那条可能与本次毫不相干（响应页里刮来的链接、同页别的版本）：
             // 名字对不上就别把这条推给下载器，丢掉链接交给流水线按名回站内重查
@@ -2541,12 +2548,19 @@ class NexusPHPAdapter: SiteAdapter {
 
     /// 详情页这条种子是不是本次上传新建的
     static func pageOwnership(_ html: String, torrentID: String?, ourHash: String?,
-                              now: Date = Date()) -> PageOwnership {
+                              now: Date = Date(), uploadedAt: Date? = nil) -> PageOwnership {
         if let mine = ourHash?.lowercased(), let theirs = pageInfoHash(html), mine == theirs {
             return .ours
         }
         if let me = currentUserID(html), let uploader = uploaderID(html) {
-            return me == uploader ? .ours : .theirs
+            if me == uploader { return .ours }
+            // 猫站允许匿名/代发，且有时详情页的发布者标识与当前会话不一致。
+            // 上传刚完成时以上传时间为准，避免把刚发的帖子误判为他人种子，导致跳过自动免费。
+            if let created = pageCreatedAt(html), let uploadedAt,
+               abs(uploadedAt.timeIntervalSince(created)) <= 30 * 60 {
+                return .unknown
+            }
+            return .theirs
         }
         if let created = pageCreatedAt(html), now.timeIntervalSince(created) > 30 * 60 {
             return .theirs      // 半小时前就在站里的种子，不可能是刚才那次上传建的
