@@ -135,4 +135,21 @@ final class MTeamDescrBBCodeTests: XCTestCase {
         XCTAssertTrue(out.contains("正文"))
         XCTAssertTrue(out.contains("[img]https://a/2.png[/img]"))
     }
+
+    /// HTML 简介模式下源站自己的链接要压成纯文本，别把源站链接带到馒头去。
+    /// 早先整串过一次 escapedPattern，把手写的 "\." 里的反斜杠又转义了一遍，
+    /// 正则等于要求正文里真有个反斜杠，这条规则一条都命中不了。
+    func testSourceHostLinksAreFlattenedInHTMLDescr() {
+        let html = """
+        <div>原盘来自U2：<a href="https://u2.dmhy.org/details.php?id=14280&hit=1">原盘</a></div>
+        <div><a href="https://www.pt.luckpt.de/details.php?id=52931&hit=1">源站页面</a></div>
+        <div><a href="https://example.com/x">外站链接</a></div>
+        """
+        let out = Unit3DAdapter.buildDescr(html, sourceHost: "https://pt.luckpt.de/details.php?id=52931")
+        XCTAssertFalse(out.contains("pt.luckpt.de"), "源站链接应已压成文本：\(out)")
+        XCTAssertTrue(out.contains("源站页面"), "锚文本要留住：\(out)")
+        XCTAssertTrue(out.contains("https://u2.dmhy.org/details.php?id=14280&hit=1"),
+                      "非源站链接保持可点：\(out)")
+        XCTAssertTrue(out.contains("https://example.com/x"), out)
+    }
 }

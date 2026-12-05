@@ -652,7 +652,11 @@ class Unit3DAdapter: SiteAdapter {
         s = HTMLUtil.replaceMatches(s, "<(script|style)[^>]*>.*?</\\1>",
                            options: [.dotMatchesLineSeparators, .caseInsensitive]) { _ in "" }
         if let host = try? URL(string: sourceHost)?.host() {
-            let hostPat = NSRegularExpression.escapedPattern(for: host.split(separator: ".").joined(separator: "\\.?"))
+            // 逐段转义再拼。整串过一次 escapedPattern 会把手写的 "\." 里的反斜杠
+            // 再转义一遍，正则变成要求正文里真有个反斜杠，这条规则一条都命中不了。
+            let hostPat = host.split(separator: ".")
+                .map { NSRegularExpression.escapedPattern(for: String($0)) }
+                .joined(separator: "[.]?")
             let re = try! NSRegularExpression(pattern: "<a\\s[^>]*href=[\"'](?:https?://)?(?:www\\.)?\(hostPat)(?:/[^\"']*)?[\"'][^>]*>(.*?)</a>", options: [.dotMatchesLineSeparators, .caseInsensitive])
             s = HTMLUtil.replaceMatches(s, re.pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) { m in
                 HTMLUtil.stripTags(String(s[Range(m.range(at: 1), in: s)!]))

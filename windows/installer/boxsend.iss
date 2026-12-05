@@ -9,7 +9,7 @@
 #if FileExists(AddBackslash(SourcePath) + "version.inc")
   #include "version.inc"
 #else
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.5.0"
 #endif
 #define MyAppExeName "BoxSend.exe"
 #define MyAppURL "https://github.com/nandieling/box-send"

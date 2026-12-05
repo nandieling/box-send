@@ -48,7 +48,7 @@ final class UpdateTests: XCTestCase {
 
     /// 更新提示要对得上打包时写进 Info.plist 的那个版本号
     func testCurrentVersion() {
-        XCTAssertEqual(BoxSendVersion.version, "1.4")
+        XCTAssertEqual(BoxSendVersion.version, "1.5")
         XCTAssertFalse(SoftwareUpdate.isNewer("1.0", than: BoxSendVersion.version), "1.0 不该提示更新")
         // 拿个明显更高的版本比对，省得每次升版本都要改这一行
         XCTAssertTrue(SoftwareUpdate.isNewer("99.0", than: BoxSendVersion.version))

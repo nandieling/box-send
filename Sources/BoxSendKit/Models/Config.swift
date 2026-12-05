@@ -133,6 +133,8 @@ public struct SiteOverride: Codable {
     var descrFormat: String?
     /// 简介里 MediaInfo/BDInfo 引用块用的 BBCode 标签名（观众要写成 [mediainfo]；默认 quote）
     var mediainfoTag: String?
+    /// 简介里 BDInfo 引用块用的 BBCode 标签名；未配置时沿用 mediainfoTag。
+    var bdinfoTag: String?
     /// 简介开头加"转载自<源站>，感谢发布者。"（织梦等站要求注明转种来源）
     var descrSourcePrefix: Bool?
     /// 转种来源里写的源站名（默认用站点显示名；如 LuckPT 显示名为"幸运"时改写品牌名）
@@ -213,6 +215,7 @@ extension SiteOverride {
         if let v = subtitleField { out.subtitleField = v }
         if let v = descrFormat { out.descrFormat = v }
         if let v = mediainfoTag { out.mediainfoTag = v }
+        if let v = bdinfoTag { out.bdinfoTag = v }
         if let v = tagField { out.tagField = v }
         if let v = teamField { out.teamField = v }
         if let v = teamOtherValue { out.teamOtherValue = v }
@@ -754,9 +757,32 @@ public struct AppConfig: Codable {
             }
             return site
         }
+        // 内置表里撤掉的站整条删掉。目标站、分组、未分组排序、逐站限速里还留着它的 id，
+        // 不一起清就会在界面上留下打不开的卡片和推不出去的限速项。
+        let dropped = Set(sourceSites.filter { site in
+            guard let hosts = SiteRegistry.retiredHosts[site.id],
+                  let host = URL(string: site.url)?.host?.lowercased() else { return false }
+            return hosts.contains(host)
+        }.map(\.id))
+        if !dropped.isEmpty {
+            cfg.sourceSites.removeAll { dropped.contains($0.id) }
+            cfg.targetSites.removeAll { dropped.contains($0) }
+            cfg.unmanagedSiteOrder.removeAll { dropped.contains($0) }
+            for i in cfg.groups.indices {
+                cfg.groups[i].sites.removeAll { dropped.contains($0) }
+            }
+            func dropLimits(_ d: inout DownloaderConfig) {
+                d.siteUpLimits = d.siteUpLimits.filter { !dropped.contains($0.key) }
+            }
+            dropLimits(&cfg.downloader)
+            if var ds = cfg.downloaders {
+                for i in ds.indices { dropLimits(&ds[i]) }
+                cfg.downloaders = ds
+            }
+        }
         let existing = Set(sourceSites.map(\.id))
         let added = SiteRegistry.prioritySites.filter { !existing.contains($0.id) }
-        guard renamed || relocated || !added.isEmpty else { return self }
+        guard renamed || relocated || !dropped.isEmpty || !added.isEmpty else { return self }
         cfg.sourceSites += added.map { s in
             var s = s
             s.managed = s.enabled   // 优先站并入时默认已添加，其余站待用户批量添加

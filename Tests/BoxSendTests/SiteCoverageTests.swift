@@ -297,7 +297,7 @@ final class SiteCoverageTests: XCTestCase {
         // savept.icu 扩充的长尾站（部分抽查）
         for id in ["azusa", "kamept", "musopia", "xdy", "ourbits", "gpw", "mteam",
                    "milkie", "ptneko", "alpharatio", "animez", "sportscult",
-                   "hdtorrents", "beyondhd", "torrentleech", "sjtu", "hdwing"] {
+                   "hdtorrents", "beyondhd", "torrentleech", "sjtu", "hdwing", "yinghuapt"] {
             XCTAssertTrue(ids.contains(id), "missing \(id)")
         }
         // 无重复 id
@@ -341,7 +341,7 @@ final class SiteCoverageTests: XCTestCase {
             "ptskit": "拾刻", "ptt": "时间", "ptzone": "葡萄汁", "qingwa": "青蛙",
             "tjupt": "北洋园", "ubits": "优堡", "wtsakura": "冬樱", "zmpt": "织梦",
             "u2": "幼儿圈", "zhuque": "朱雀", "haidan": "海胆", "yemapt": "野马",
-            "hdcity": "城市", "hdwing": "瓷器"
+            "hdcity": "城市", "hdwing": "瓷器", "yinghuapt": "樱花"
         ]
         for (id, name) in expected {
             XCTAssertEqual(sites.first { $0.id == id }?.name, name, "id: \(id)")
@@ -415,5 +415,48 @@ final class SiteCoverageTests: XCTestCase {
         cfg2.sourceSites.append(custom)
         let merged2 = cfg2.mergedWithRoster()
         XCTAssertEqual(merged2.sourceSites.first { $0.id == "mycustom" }?.name, "我的站")
+    }
+
+    /// 内置表里只留一个樱花：pt.yinghuapt.top
+    func testOnlyOneSakuraSiteInRoster() {
+        let sites = SiteRegistry.prioritySites
+        XCTAssertNil(sites.first { $0.id == "yinghua" }, "老樱花（pt.ying.us.kg）应已从内置表撤掉")
+        XCTAssertEqual(sites.filter { $0.name == "樱花" }.map(\.id), ["yinghuapt"],
+                       "两条同名「樱花」并排摆着，勾选时容易点错")
+    }
+
+    /// 撤掉的老樱花：老配置里那条整条删掉，目标站、分组、未分组排序、逐站限速里
+    /// 留下的 id 一起清干净，否则界面上会剩一条打不开的卡片和推不出去的限速项
+    func testRetiredYinghuaIsPrunedFromUserConfig() {
+        var cfg = AppConfig.template()
+        cfg.sourceSites.append(SiteConfig(id: "yinghua", name: "樱花", url: "http://pt.ying.us.kg/",
+                                          framework: .nexusPHP, enabled: true, overrides: nil))
+        cfg.targetSites.append("yinghua")
+        cfg.unmanagedSiteOrder.append("yinghua")
+        if !cfg.groups.isEmpty { cfg.groups[0].sites.append("yinghua") }
+        cfg.downloader.siteUpLimits["yinghua"] = 10_485_760
+        var extra = cfg.downloader
+        extra.id = "alt"
+        extra.siteUpLimits["yinghua"] = 1
+        cfg.downloaders = [extra]
+
+        let merged = cfg.mergedWithRoster()
+        XCTAssertNil(merged.sourceSites.first { $0.id == "yinghua" }, "站点条目该整条删掉")
+        XCTAssertFalse(merged.targetSites.contains("yinghua"), "目标站列表里不该留残留 id")
+        XCTAssertFalse(merged.unmanagedSiteOrder.contains("yinghua"))
+        XCTAssertFalse(merged.groups.contains { $0.sites.contains("yinghua") }, "分组里不该留残留 id")
+        XCTAssertNil(merged.downloader.siteUpLimits["yinghua"])
+        XCTAssertNil(merged.downloaders?.first?.siteUpLimits["yinghua"])
+        // 樱花仍在：只剩新那条
+        XCTAssertEqual(merged.sourceSites.filter { $0.name == "樱花" }.map(\.id), ["yinghuapt"])
+    }
+
+    /// 撤站只认 retiredHosts 里那张域名表：用户自己添加的、id 恰好也叫 yinghua 的站不动
+    func testRetiredSiteOnlyMatchesListedHost() {
+        var cfg = AppConfig.template()
+        cfg.sourceSites.append(SiteConfig(id: "yinghua", name: "我自己的樱花", url: "https://other.example/",
+                                          framework: .nexusPHP, enabled: true, overrides: nil))
+        let merged = cfg.mergedWithRoster()
+        XCTAssertEqual(merged.sourceSites.first { $0.id == "yinghua" }?.url, "https://other.example/")
     }
 }

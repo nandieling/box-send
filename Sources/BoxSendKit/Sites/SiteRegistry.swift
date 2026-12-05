@@ -65,6 +65,15 @@ public enum SiteRegistry {
         "hddolby": ["www.hddolby.com", "hddolby.com"],
     ]
 
+    /// 从内置站点表里撤掉的站。老配置里那条在读取时整条删掉，顺带清掉目标站、分组、
+    /// 未分组排序、逐站限速里留下的 id，界面上不会剩一条打不开的卡片。
+    /// 只认这张表里的域名：用户在「添加站点」里自己加的其它站不受影响。
+    static let retiredHosts: [String: [String]] = [
+        // 樱花只留一个：pt.yinghuapt.top（yinghuapt）。这条 pt.ying.us.kg 撤掉，
+        // 两条同名「樱花」并排摆在站点页里，勾选时容易点错。
+        "yinghua": ["pt.ying.us.kg"],
+    ]
+
     public static func effectiveSite(_ site: SiteConfig) -> SiteConfig {
         let builtinSite = prioritySites.first(where: { $0.id == site.id })
         var s = site
@@ -133,6 +142,7 @@ public enum SiteRegistry {
         SiteConfig(id: "hdtime", name: "时光", url: "https://hdtime.org/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "hdvideo", name: "HDVideo", url: "https://hdvideo.top/", framework: .nexusPHP, enabled: false, overrides: .hdvideo),
         SiteConfig(id: "hdwing", name: "瓷器", url: "https://hdwing.org/", framework: .nexusPHP, enabled: false, overrides: .hdwing),
+        SiteConfig(id: "yinghuapt", name: "樱花", url: "https://pt.yinghuapt.top/", framework: .nexusPHP, enabled: false, overrides: .yinghuapt),
         SiteConfig(id: "hitpt", name: "百川", url: "https://www.hitpt.com/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "haitang", name: "海棠", url: "https://www.htpt.cc/", framework: .nexusPHP, enabled: false, overrides: .haitang),
         SiteConfig(id: "hudbt", name: "蝴蝶", url: "https://hudbt.hust.edu.cn/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
@@ -161,7 +171,6 @@ public enum SiteRegistry {
         SiteConfig(id: "soulvoice", name: "聆音", url: "https://pt.soulvoice.club/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "hdu", name: "好多油", url: "https://pt.upxin.net/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "xingyunge", name: "星陨阁", url: "https://pt.xingyungept.org/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
-        SiteConfig(id: "yinghua", name: "樱花", url: "http://pt.ying.us.kg/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "ptcafe", name: "咖啡", url: "https://ptcafe.club/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "ptfans", name: "PTFans", url: "https://ptfans.cc/", framework: .nexusPHP, enabled: false, overrides: .nexusCN),
         SiteConfig(id: "pthome", name: "铂金家", url: "https://www.pthome.net/", framework: .nexusPHP, enabled: false, overrides: .pthome),

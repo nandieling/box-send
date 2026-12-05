@@ -218,12 +218,16 @@ enum BBCode {
 
     /// 把 MediaInfo 插入到末尾截图 [img] 区块之前；无截图则追加到末尾。
     /// tag = 引用标签：多数中文站用 quote，观众要写成 [mediainfo]（站点按 MediaInfo 排版渲染）。
-    static func insertMediainfo(_ bbcode: String, mediainfo: String, tag: String = "quote") -> String {
+    static func insertMediainfo(_ bbcode: String, mediainfo: String, tag: String = "quote",
+                                bdinfoTag: String? = nil) -> String {
         let mi = mediainfo.trimmingCharacters(in: Self.trimSet)
         guard !mi.isEmpty else { return bbcode }
-        let name = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let configuredTag = isBDInfo(mi) ? (bdinfoTag ?? tag) : tag
+        let name = configuredTag.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = name.isEmpty ? "quote" : name
-        let block = "[\(t)]\n\(mi)\n[/\(t)]"
+        // 参数化标签（如 [hide=mediainfo]）的闭合部分只使用标签名。
+        let closeName = t.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? t
+        let block = "[\(t)]\n\(mi)\n[/\(closeName)]"
         let lines = bbcode.components(separatedBy: "\n")
         var insertAt: Int? = nil
         for (i, line) in lines.enumerated().reversed() {
@@ -241,6 +245,13 @@ enum BBCode {
             return newLines.joined(separator: "\n")
         }
         return bbcode + "\n\n" + block
+    }
+
+    /// BDInfo 与 MediaInfo 共用 ReleaseInfo.mediainfo 字段，按正文标记选用对应的 BBCode 标签。
+    private static func isBDInfo(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("disc info") || lower.contains("playlist report")
+            || lower.contains("bdinfo")
     }
 
     /// 判空行用的空白集：常规空白之外，纳入全角空格 U+3000 与 NBSP（中文站简介常见）。

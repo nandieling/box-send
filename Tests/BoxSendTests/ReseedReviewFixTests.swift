@@ -219,6 +219,24 @@ final class ReseedReviewFixTests: XCTestCase {
         XCTAssertFalse(descr.contains("[quote]\nDISC INFO"))
     }
 
+    func testPterUsesSeparateHideTagsForMediaInfoAndBDInfo() throws {
+        let bdInfo = try sourceRelease()
+        let bdFields = adapter("pter").buildUploadFields(bdInfo, page: try fixture("pter-upload.html"))
+        let bdDescr = value(bdFields, "descr") ?? ""
+        XCTAssertTrue(bdDescr.contains("[hide=BDInfo]\nDISC INFO"))
+        XCTAssertTrue(bdDescr.contains("PLAYLIST REPORT"))
+        XCTAssertTrue(bdDescr.contains("[/hide]"))
+        XCTAssertFalse(bdDescr.contains("[/hide=BDInfo]"))
+
+        let mediaInfo = ReleaseInfo(siteID: "luckpt", detailURL: "https://pt.luckpt.de/details.php?id=1",
+                                    name: "Example 2015 1080p", mediainfo: "General\nUnique ID : 123")
+        let mediaFields = adapter("pter").buildUploadFields(mediaInfo, page: try fixture("pter-upload.html"))
+        let mediaDescr = value(mediaFields, "descr") ?? ""
+        XCTAssertTrue(mediaDescr.contains("[hide=mediainfo]\nGeneral"))
+        XCTAssertTrue(mediaDescr.contains("Unique ID : 123\n[/hide]"))
+        XCTAssertFalse(mediaDescr.contains("[/hide=mediainfo]"))
+    }
+
     // MARK: - 4. 套：详情链接是 /t/<id>/，找回链接才推得进下载器
 
     func testTTGSearchFindsExistingTorrentLink() throws {

@@ -1743,7 +1743,8 @@ class NexusPHPAdapter: SiteAdapter {
         var out = BBCode.fromHTML(html, base: URL(string: site.url))
         if embedMediainfo {
             out = BBCode.insertMediainfo(out, mediainfo: info.mediainfo,
-                                         tag: override?.mediainfoTag ?? "quote")
+                                         tag: override?.mediainfoTag ?? "quote",
+                                         bdinfoTag: override?.bdinfoTag)
         }
         return out
     }

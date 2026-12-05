@@ -173,6 +173,8 @@ extension SiteOverride {
         searchURL: "torrents.php?search={name}",  // 2026-09-29 实测可用（查重）
         categoryMap: ["movie": 401, "series": 404, "anime": 403, "documentary": 402, "music": 406, "other": 412],
         subtitleField: "small_descr",
+        mediainfoTag: "hide=mediainfo",
+        bdinfoTag: "hide=BDInfo",
         // 标签是拼音命名的独立复选框（auto_feed 同款映射）：禁转/官方/国语/粤语/中字/英字/应求/DIY原盘
         tagCheckboxes: ["chinese_sub": "zhongzi", "forbid": "jinzhuan", "official": "guanfang",
                         "mandarin": "guoyu", "cantonese": "yueyu", "english_sub": "ensub",
@@ -322,6 +324,27 @@ extension SiteOverride {
     /// 分类表、质量下拉、标签字段要真实 cookie 打开上传页才能定，先照 .nexusCN 那套通用值走：
     /// 分类由上传页 <select> 动态解析，站点表单里没有的字段一律不选。
     static let hdwing = SiteOverride(
+        uploadPath: "upload.php",
+        uploadActionPath: "takeupload.php",
+        titleField: "name",
+        imdbField: "url",
+        imdbValueTemplate: "http://www.imdb.com/title/{imdb}/",
+        categoryField: "type",
+        searchURL: "torrents.php?search={name}&notnewword=1",
+        extraUploadFields: ["uplver": "yes"],
+        subtitleField: "small_descr"
+    )
+
+    /// 樱花（pt.yinghuapt.top）：NexusPHP（登录页 <meta name="generator" content="NexusPHP">、
+    /// 标题「樱花🌸 :: 登录 - Powered by NexusPHP」，样式表里有 styles/nexus.css，登录表单是
+    /// imagestring/imagehash 那套经典反爬）。2026-12-01 未登录探测：upload.php / torrents.php /
+    /// getrss.php / usercp.php 游客一律跳 login.php?returnto=…，页面都在。
+    /// 站内检索端点取自它自己的 opensearch.php：template 写的是
+    /// https://pt.yinghuapt.top/torrents.php?search={searchTerms}&page=…，即检索只有 torrents.php，
+    /// 查重端点因此写死，免得日后通用检索端点一改就把这站的查重带沟里。
+    /// 分类表、质量下拉、标签字段要真实 cookie 打开上传页才能定，先照中文 NexusPHP
+    /// 那套通用值（.nexusCN：名称 name / IMDb url / 分类 type / 附加信息 small_descr）走。
+    static let yinghuapt = SiteOverride(
         uploadPath: "upload.php",
         uploadActionPath: "takeupload.php",
         titleField: "name",
