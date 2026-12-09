@@ -491,6 +491,11 @@ public final class AppService {
         let logLines = logs
         let update = updateRelease
         let gen = configGen
+        // 这些派生状态会读取 checkingSites、siteWarnings、辅种状态等共享字段，
+        // 必须在同一把锁内完成快照，不能解锁后再遍历。
+        let sites = siteStatesLocked(c, snap: snap, checks: checks)
+        let groups = groupsLocked(c)
+        let assist = assistStateLocked()
         lock.unlock()
 
         var updateDict: [String: Any] = [:]
@@ -512,10 +517,10 @@ public final class AppService {
             "downloaders": Self.downloadersJSON(c),
             "downloaderRoles": ["reseed": c.reseedDownloader.id, "assist": c.assistDownloader.id],
             "cookies": ["hosts": cookieList, "total": snap.values.reduce(0) { $0 + $1.count }],
-            "sites": siteStatesLocked(c, snap: snap, checks: checks),
-            "groups": groupsLocked(c),
+            "sites": sites,
+            "groups": groups,
             "run": run,
-            "assist": assistStateLocked(),
+            "assist": assist,
             "busy": busy,
             "messages": messages,
             "warnings": warnings,
