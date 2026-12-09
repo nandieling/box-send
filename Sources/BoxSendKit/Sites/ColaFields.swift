@@ -196,7 +196,7 @@ enum ColaFields {
     /// 音轨：认得出才填，认不出留空（暮雪阁那次没 E-AC-3 却选了 APE，就是硬填的代价）
     static func audioTracks(_ info: ReleaseInfo) -> [String] {
         let name = info.name
-        guard let token = QualityTokens.audio(from: name) else { return [] }
+        guard let token = QualityTokens.audio(from: name, mediainfo: info.mediainfo) else { return [] }
         let channels = channelsOf(name)
         let base: String
         switch token {

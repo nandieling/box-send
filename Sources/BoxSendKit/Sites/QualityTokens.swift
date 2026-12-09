@@ -225,7 +225,7 @@ enum QualityTokens {
         return nil
     }
 
-    static func audio(from name: String) -> String? {
+    static func audio(from name: String, mediainfo: String = "") -> String? {
         let n = name.lowercased()
         if n.contains("dts:x") || n.contains("dts x") { return "dtsc" }
         if n.contains("dts-hd") || n.contains("dts hd") || n.contains("dts.hd") || n.contains("dts-hdma") {
@@ -233,9 +233,10 @@ enum QualityTokens {
             return "dtsbr"
         }
         if n.contains("truehd") { return n.contains("atmos") ? "truehd atmos" : "truehd" }
-        if n.contains("e-ac3") || n.contains("e-ac-3") || n.contains("eac3") || n.contains("ddp")
+        if n.contains("e-ac3") || n.contains("e-ac-3") || n.contains("eac3") || n.contains("ddp") || n.contains("dpp")
             || n.contains("dd+") { return n.contains("atmos") ? "eac3 atmos" : "eac3" }
-        if n.contains("dd5") || n.contains("ac3") { return "ac3" }
+        if n.contains("dd5") || n.contains("ac3")
+            || n.range(of: #"(^|[ ._\-])dd(?:[ ._\-]|$)"#, options: .regularExpression) != nil { return "ac3" }
         if n.contains("dts") { return "dts" }
         if n.contains("flac") { return "flac" }
         if n.contains("ape") { return "ape" }
@@ -246,7 +247,75 @@ enum QualityTokens {
         if n.contains("ogg") { return "ogg" }
         if n.contains("wav") { return "wav" }
         if n.contains("lpcm") || n.contains("pcm") { return "pcm" }
+        return audio(fromMediaInfo: mediainfo)
+    }
+
+    /// 从 MediaInfo 第一条 Audio 轨提取音频编码。
+    /// MediaInfo 的后续音轨不能覆盖主音频，避免上传时把第二条音轨误当成主音频。
+    static func audio(fromMediaInfo text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        let lines = text.components(separatedBy: .newlines)
+        var inFirstAudio = false
+        var sawAudio = false
+        var audioLines: [String] = []
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.range(of: #"^Audio(?:\s+#\d+)?\s*:?\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                if sawAudio { break }
+                sawAudio = true
+                inFirstAudio = true
+                continue
+            }
+            guard inFirstAudio else { continue }
+            if line.range(of: #"^(?:General|Video|Text|Menu|Image|Other)(?:\s+#\d+)?\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                break
+            }
+            audioLines.append(line)
+        }
+
+        // 站点摘要有时把第一条音轨压成一行，例如「Audio #1: English E-AC-3 5.1」。
+        if audioLines.isEmpty {
+            for line in lines where line.range(of: #"^Audio\s*#?1\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                audioLines = [line]
+                break
+            }
+        }
+        guard !audioLines.isEmpty else { return nil }
+        let value = audioLines.joined(separator: " ").lowercased()
+        let hasAtmos = value.contains("atmos") || value.contains("joc")
+        if value.contains("truehd") { return hasAtmos ? "truehd atmos" : "truehd" }
+        if value.contains("dts:x") || value.contains("dtsx") { return "dtsc" }
+        if value.contains("dts-hd") || value.contains("dts hd") || value.contains("dtshd") {
+            return value.contains("ma") || value.contains("master audio") ? "dtsma" : "dtsbr"
+        }
+        if value.contains("e-ac-3") || value.contains("e-ac3") || value.contains("eac3")
+            || value.contains("enhanced ac-3") || value.contains("dolby digital plus") {
+            return hasAtmos ? "eac3 atmos" : "eac3"
+        }
+        if value.contains("ac-3") || value.contains("ac3") || value.contains("dolby digital") { return "ac3" }
+        if value.contains("flac") { return "flac" }
+        if value.contains("ape") { return "ape" }
+        if value.contains("opus") { return "opus" }
+        if value.contains("alac") || value.contains("m4a") { return "m4a" }
+        if value.contains("aac") { return "aac" }
+        if value.contains("lpcm") || value.contains("pcm") { return "pcm" }
+        if value.contains("wav") { return "wav" }
+        if value.contains("mp3") || value.contains("mpeg audio") { return "mp3" }
+        if value.contains("ogg") || value.contains("vorbis") { return "ogg" }
         return nil
+    }
+
+    /// 判断文本是否明确包含 Dolby Vision。
+    /// 标题允许独立的 DV，MediaInfo 还会使用 dvhe/dvh1 编码标识。
+    static func hasDolbyVisionEvidence(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.contains("dolby vision") || lower.contains("dovi") || lower.contains("杜比视界") || lower.contains("杜比视频") {
+            return true
+        }
+        if lower.range(of: #"\b(?:dvhe|dvh1|dvav|dva1)\.\d{2}\.\d{2}\b"#, options: .regularExpression) != nil {
+            return true
+        }
+        return text.range(of: #"(?i)(^|[^A-Z0-9])DV([^A-Z0-9]|$)"#, options: .regularExpression) != nil
     }
 
     /// 是否为连载体裁（有集数可言）：分类是剧集/综艺天然是连载；动漫要能看到集数痕迹
@@ -335,7 +404,7 @@ enum QualityTokens {
         if n.contains("ATMOS") { tags.append("atmos") }
         if n.contains("HDR10+") { tags.append("hdr10plus") }
         else if n.contains("HDR10") { tags.append("hdr10") }
-        if n.contains("DOVI") || n.contains("DOLBY VISION") { tags.append("dovi") }
+        if hasDolbyVisionEvidence(info.name + "\n" + info.mediainfo) { tags.append("dovi") }
         if evidence.contains("中文字幕") || evidence.contains("简体") || evidence.contains("繁体") || evidence.contains("中文") || evidence.contains("中字") || info.name.contains("中字") {
             tags.append("chinese_sub")
         }

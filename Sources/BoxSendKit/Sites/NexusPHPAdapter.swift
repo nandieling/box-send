@@ -1199,7 +1199,7 @@ class NexusPHPAdapter: SiteAdapter {
             "medium": QualityTokens.medium(from: info.name, kind: info.kind, mediainfo: info.mediainfo,
                                            sourceMedium: info.sourceMedium),
             "codec": QualityTokens.codec(from: info.name, mediainfo: info.mediainfo),
-            "audiocodec": QualityTokens.audio(from: info.name),
+            "audiocodec": QualityTokens.audio(from: info.name, mediainfo: info.mediainfo),
             "standard": QualityTokens.standard(from: info.name),
         ]
         // 动态填充：标准字段名（新版 NexusPHP 为 xxx_sel[mode] 数组式，旧版为裸 xxx_sel）

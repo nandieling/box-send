@@ -450,7 +450,7 @@ class Unit3DAdapter: SiteAdapter {
         pick(field: "standard", attr: "standard", token: std)
         pick(field: "videoCodec", attr: "codec", token:
             QualityTokens.codec(from: info.name, mediainfo: info.mediainfo))
-        pick(field: "audioCodec", attr: "audiocodec", token: QualityTokens.audio(from: info.name))
+        pick(field: "audioCodec", attr: "audiocodec", token: QualityTokens.audio(from: info.name, mediainfo: info.mediainfo))
         if let src = Self.sourceValue(forMedium: medium, options: qualityOptions("source")) {
             out.append(.init("source", src))
         }

@@ -89,6 +89,15 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(QualityTokens.audio(from: "Movie.2019.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1"), "dtsma")
         XCTAssertEqual(QualityTokens.audio(from: "Movie.2024.2160p.WEB-DL.DDP5.1.Atmos.x265"), "eac3 atmos")
         XCTAssertEqual(QualityTokens.audio(from: "Artist.Album.2020.FLAC.24bit"), "flac")
+        XCTAssertEqual(QualityTokens.audio(from: "Fjord 2026 2160p AMZN WEB-DL DV H265 DPP 5.1-LuckWeb"), "eac3")
+        XCTAssertEqual(QualityTokens.audio(from: "Movie 2026 2160p WEB-DL H265", mediainfo: "General\n\nAudio\nFormat : E-AC-3\n"), "eac3")
+        XCTAssertEqual(QualityTokens.audio(from: "Movie 2026 2160p WEB-DL H265", mediainfo: "General\n\nAudio\nFormat : AAC\n\nAudio #2\nFormat : E-AC-3\n"), "aac")
+        XCTAssertTrue(QualityTokens.hasDolbyVisionEvidence("Fjord 2026 2160p WEB-DL DV H265"))
+        XCTAssertTrue(QualityTokens.hasDolbyVisionEvidence("HDR format : Dolby Vision, Version 1.0, Profile 5, dvhe.05.06"))
+        let dvInfo = ReleaseInfo(siteID: "luckpt", detailURL: "https://example.invalid/details.php?id=1",
+                                 name: "Fjord 2026 2160p AMZN WEB-DL DV H265 DPP 5.1-LuckWeb",
+                                 mediainfo: "HDR format : Dolby Vision, Version 1.0, Profile 5, dvhe.05.06")
+        XCTAssertTrue(QualityTokens.canonicalTags(dvInfo).contains("dovi"))
         XCTAssertEqual(QualityTokens.codec(from: "Movie.2019.1080p.BluRay.REMUX.AVC"), "avc")
         XCTAssertEqual(QualityTokens.codec(from: "Movie.2024.2160p.x265"), "hevc")
         XCTAssertEqual(QualityTokens.standard(from: "Movie.2024.2160p.WEB-DL"), "2160p")

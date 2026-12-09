@@ -1,9 +1,9 @@
 # BoxSend
 
-**v1.5** · PT 站批量转种 + 推送下载器（按源站点限速）。**主体是 macOS 应用**：在 Mac 上解析源站、批量转种到目标站、推送到 VPS 上的 qBittorrent；VPS 只装下载器，不装本软件。
+**v1.6** · PT 站批量转种 + 推送下载器（按源站点限速）。**主体是 macOS 应用**：在 Mac 上解析源站、批量转种到目标站、推送到 VPS 上的 qBittorrent；VPS 只装下载器，不装本软件。
 
 - 仓库: <https://github.com/nandieling/box-send>
-- 版本: 1.5（版本号唯一来源 `Sources/BoxSendKit/Util/Version.swift`，见[版本与仓库](#版本与仓库)）
+- 版本: 1.6（版本号唯一来源 `Sources/BoxSendKit/Util/Version.swift`，见[版本与仓库](#版本与仓库)）
 - 语言: Swift（macOS 13+；无第三方依赖，纯 Foundation/URLSession）
 
 ## 架构
@@ -226,7 +226,7 @@ GUI 与 CLI 的 JSON 结构一致（GUI 用 `~/Library/Application Support/BoxSe
 
 ## 版本与仓库
 
-当前版本 **1.5**。版本号只有一个来源：`Sources/BoxSendKit/Util/Version.swift`。
+当前版本 **1.6**。版本号只有一个来源：`Sources/BoxSendKit/Util/Version.swift`。
 GUI 窗口标题、`box-send version`、`scripts/make-app.sh` 写进 Info.plist 的
 `CFBundleShortVersionString` / `CFBundleVersion` 都读它，发版只改这一处。
 

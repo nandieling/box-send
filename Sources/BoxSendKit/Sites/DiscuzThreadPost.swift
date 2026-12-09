@@ -212,7 +212,7 @@ enum DiscuzThreadPost {
             } else if label.contains("视频编码") || label.contains("编码格式") {
                 value = pick(QualityTokens.codec(from: info.name, mediainfo: info.mediainfo).map { [$0] } ?? []) ?? other()
             } else if label.contains("音频编码") || label.contains("音轨") {
-                value = pick(QualityTokens.audio(from: info.name).map { [$0] } ?? []) ?? other()
+                value = pick(QualityTokens.audio(from: info.name, mediainfo: info.mediainfo).map { [$0] } ?? []) ?? other()
             } else if label.contains("字幕") {
                 let tags = QualityTokens.canonicalTags(info)
                 let keys = (tags.contains("cnsub") ? ["中字", "中文", "简中"] : []) + ["无字幕", "其它"]

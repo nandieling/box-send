@@ -153,7 +153,7 @@ final class YemaPTAdapter: SiteAdapter {
 
     private func audioCodecValue(_ info: ReleaseInfo) throws -> String? {
         let opts = try fetchOptions().audioCodecOptions ?? []
-        switch QualityTokens.audio(from: info.name) {
+        switch QualityTokens.audio(from: info.name, mediainfo: info.mediainfo) {
         case "dtsma": return optValue(opts, names: ["DTS-HDMA", "DTS-HD MA"])
         case "dtsbr": return optValue(opts, names: ["DTS"])
         case "dtsc": return optValue(opts, names: ["DTS-X", "Other"])
